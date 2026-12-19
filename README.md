@@ -47,13 +47,14 @@
 **macOS / Linux**：
 
 ```bash
-# GitHub 源（默认）
-curl -fsSL https://raw.githubusercontent.com/eryajf/fork-setup/main/scripts/install.sh | sh
+# CNB 源（默认）
+curl -fsSL https://cnb.cool/znb/fork-setup/-/git/raw/main/scripts/install.sh | sh
 
-# CNB 镜像源（国内网络推荐）
-curl -fsSL https://cnb.cool/znb/fork-setup/-/git/raw/main/scripts/install.sh | SOURCE=cnb sh
+# GitHub 源
+curl -fsSL https://raw.githubusercontent.com/eryajf/fork-setup/main/scripts/install.sh | SOURCE=github sh
 ```
 
+- 默认使用 CNB 源；如需从 GitHub 下载，通过 `SOURCE=github` 指定；
 - 默认安装到 `~/.local/bin/fork-setup`（可通过 `INSTALL_DIR=/usr/local/bin` 覆盖，通过 `VERSION=v0.1.0` 指定版本）；
 - macOS 默认 zsh 通常不包含 `~/.local/bin`，如提示找不到命令，请将 `export PATH="$HOME/.local/bin:$PATH"` 加到 `~/.zshrc`；
 - **更新到最新版本**：直接重新执行同一条命令即可。
@@ -61,13 +62,14 @@ curl -fsSL https://cnb.cool/znb/fork-setup/-/git/raw/main/scripts/install.sh | S
 **Windows (PowerShell)**：
 
 ```powershell
-# GitHub 源（默认）
-irm https://raw.githubusercontent.com/eryajf/fork-setup/main/scripts/install.ps1 | iex
+# CNB 源（默认）
+irm https://cnb.cool/znb/fork-setup/-/git/raw/main/scripts/install.ps1 | iex
 
-# CNB 镜像源（国内网络推荐）
-$env:SOURCE="cnb"; irm https://cnb.cool/znb/fork-setup/-/git/raw/main/scripts/install.ps1 | iex
+# GitHub 源
+$env:SOURCE="github"; irm https://raw.githubusercontent.com/eryajf/fork-setup/main/scripts/install.ps1 | iex
 ```
 
+- 默认使用 CNB 源；如需从 GitHub 下载，设置 `$env:SOURCE="github"`；
 - 默认安装到 `%LOCALAPPDATA%\fork-setup\bin\fork-setup.exe` 并自动加入用户 `PATH`；
 - **更新到最新版本**：直接重新执行同一条命令即可。
 
@@ -236,7 +238,7 @@ fork-setup --check
 仓库已内置与 [CNB](https://cnb.cool/znb/fork-setup) 的全自动双向对齐流程：
 
 - **代码与 Tag 自动同步**（[`.github/workflows/sync-to-cnb.yml`](.github/workflows/sync-to-cnb.yml)）：每次推送分支或 Tag 到 GitHub，自动同步到 CNB（也支持手动 `workflow_dispatch` 全量同步）。
-- **发版与 Release 资产同步**（[`.github/workflows/release.yml`](.github/workflows/release.yml)）：推送语义化版本 tag 即可触发 GitHub Actions + GoReleaser 自动编译多端二进制并发布到 GitHub Releases，随后自动调用 `mpgrm` 将 Release 与全量构建包同步到 CNB Releases：
+- **发版与 Release 资产同步**（[`.github/workflows/release.yml`](.github/workflows/release.yml)）：推送语义化版本 tag 即可触发 GitHub Actions + GoReleaser 自动编译多端二进制并发布到 GitHub Releases，随后自动调用 `mpgrm` 将 Release 与全量构建包同步到 CNB Releases，并将本次同步的版本标记为 CNB latest：
 
 ```bash
 git tag v0.1.0
@@ -245,8 +247,10 @@ git push origin v0.1.0
 
 在 GitHub 仓库 `Settings -> Secrets and variables -> Actions` 中配置以下项即可启用 CNB 同步：
 
-- Secrets：`CNB_USERNAME`、`CNB_TOKEN`
+- Secrets：`CNB_USERNAME`、`CNB_TOKEN`（`CNB_TOKEN` 需要具备 `repo-release:rw` 权限，用于同步后将版本标记为 latest）
 - Variables（可选）：`CNB_REPO`（默认 `znb/fork-setup`）
+
+手动触发 `Release` workflow 时，可以通过 `set_latest` 开关控制是否把本次同步的版本设置为 CNB latest（默认开启）。
 
 ## 注意
 

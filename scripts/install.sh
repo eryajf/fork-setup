@@ -1,15 +1,15 @@
 #!/usr/bin/env sh
 # fork-setup 一键安装与更新脚本（macOS / Linux）
 # 用法:
-#   # 从 GitHub Releases 安装/更新（默认）
-#   curl -fsSL https://raw.githubusercontent.com/eryajf/fork-setup/main/scripts/install.sh | sh
-#   # 从 CNB 镜像安装/更新（国内网络推荐）
-#   curl -fsSL https://cnb.cool/znb/fork-setup/-/git/raw/main/scripts/install.sh | SOURCE=cnb sh
+#   # 从 CNB 安装/更新（默认）
+#   curl -fsSL https://cnb.cool/znb/fork-setup/-/git/raw/main/scripts/install.sh | sh
+#   # 从 GitHub Releases 安装/更新
+#   curl -fsSL https://raw.githubusercontent.com/eryajf/fork-setup/main/scripts/install.sh | SOURCE=github sh
 #   # 指定版本或安装目录
 #   VERSION=v0.1.0 INSTALL_DIR=/usr/local/bin sh install.sh
 set -eu
 
-SOURCE="${SOURCE:-github}"
+SOURCE="${SOURCE:-cnb}"
 GITHUB_REPO="${GITHUB_REPO:-eryajf/fork-setup}"
 CNB_REPO="${CNB_REPO:-znb/fork-setup}"
 BIN_NAME="fork-setup"
@@ -57,14 +57,9 @@ fetch_latest_version_github() {
 }
 
 fetch_latest_version_cnb() {
-  api_url="https://api.cnb.cool/${CNB_REPO}/-/releases/latest"
-  tag="$(curl -fsSL "$api_url" 2>/dev/null | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
-  if [ -z "$tag" ]; then
-    final_url="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://cnb.cool/${CNB_REPO}/-/releases/latest" 2>/dev/null || true)"
-    case "$final_url" in
-      */releases/tag/*) tag="${final_url##*/releases/tag/}" ;;
-    esac
-  fi
+  page_url="https://cnb.cool/${CNB_REPO}/-/releases"
+  page="$(curl -fsSL "$page_url" 2>/dev/null || true)"
+  tag="$(printf '%s' "$page" | grep -o '"tag_ref":"refs/tags/[^"]*"' | head -n 1 | sed 's#.*refs/tags/##; s/"$//' || true)"
   [ -n "$tag" ] || die "无法从 CNB Releases 获取最新版本，请通过 VERSION=vX.Y.Z 手动指定"
   printf '%s\n' "$tag"
 }
@@ -76,45 +71,97 @@ main() {
   os="$(detect_os)"
   arch="$(detect_arch)"
 
-  if [ -z "$VERSION" ]; then
+  tmp_dir="$(mktemp -d)"
+  trap 'rm -rf "$tmp_dir"' EXIT INT TERM
+
+  base_url=""
+  archive=""
+  expected=""
+  checksum_ready=0
+
+  # 未指定版本时，优先直接拉取 releases/latest/download/checksums.txt，
+  # 既避免 GitHub API 匿名限流（403），也避免列表页与 latest 标记不一致导致 404。
+  if [ -z "$VERSION" ] && [ -z "${DOWNLOAD_BASE:-}" ]; then
     case "$SOURCE" in
       cnb)
+        latest_base="https://cnb.cool/${CNB_REPO}/-/releases/latest/download"
         info "查询 CNB (${CNB_REPO}) 最新版本..."
-        VERSION="$(fetch_latest_version_cnb)"
         ;;
       github)
+        latest_base="https://github.com/${GITHUB_REPO}/releases/latest/download"
         info "查询 GitHub (${GITHUB_REPO}) 最新版本..."
-        VERSION="$(fetch_latest_version_github)"
         ;;
       *)
         die "不支持的下载源 SOURCE=${SOURCE}（可选: github | cnb）"
         ;;
     esac
+    if curl -fsSL "${latest_base}/checksums.txt" -o "${tmp_dir}/checksums.txt" 2>/dev/null; then
+      suffix="_${os}_${arch}.tar.gz"
+      matched="$(awk -v prefix="${BIN_NAME}_" -v suffix="$suffix" '
+        {
+          name = $2
+          sub(/^\*/, "", name)
+          if (index(name, prefix) == 1 && length(name) > length(prefix) + length(suffix) &&
+              substr(name, length(name) - length(suffix) + 1) == suffix) {
+            print $1 " " name
+            exit
+          }
+        }
+      ' "${tmp_dir}/checksums.txt")"
+      if [ -n "$matched" ]; then
+        expected="${matched%% *}"
+        archive="${matched#* }"
+        ver_no_v="${archive#${BIN_NAME}_}"
+        ver_no_v="${ver_no_v%${suffix}}"
+        VERSION="v${ver_no_v}"
+        base_url="$latest_base"
+        checksum_ready=1
+      fi
+    fi
   fi
 
-  case "$VERSION" in
-    v*) ver_no_v="${VERSION#v}" ;;
-    *)  ver_no_v="$VERSION"; VERSION="v${VERSION}" ;;
-  esac
+  if [ "$checksum_ready" -eq 0 ]; then
+    if [ -z "$VERSION" ]; then
+      case "$SOURCE" in
+        cnb)
+          VERSION="$(fetch_latest_version_cnb)"
+          ;;
+        github)
+          info "查询 GitHub (${GITHUB_REPO}) 最新版本..."
+          VERSION="$(fetch_latest_version_github)"
+          ;;
+        *)
+          die "不支持的下载源 SOURCE=${SOURCE}（可选: github | cnb）"
+          ;;
+      esac
+    fi
 
-  archive="${BIN_NAME}_${ver_no_v}_${os}_${arch}.tar.gz"
-  if [ -n "${DOWNLOAD_BASE:-}" ]; then
-    base_url="${DOWNLOAD_BASE%/}"
-  elif [ "$SOURCE" = "cnb" ]; then
-    base_url="https://cnb.cool/${CNB_REPO}/-/releases/download/${VERSION}"
+    case "$VERSION" in
+      v*) ver_no_v="${VERSION#v}" ;;
+      *)  ver_no_v="$VERSION"; VERSION="v${VERSION}" ;;
+    esac
+
+    archive="${BIN_NAME}_${ver_no_v}_${os}_${arch}.tar.gz"
+    if [ -n "${DOWNLOAD_BASE:-}" ]; then
+      base_url="${DOWNLOAD_BASE%/}"
+    elif [ "$SOURCE" = "cnb" ]; then
+      base_url="https://cnb.cool/${CNB_REPO}/-/releases/download/${VERSION}"
+    elif [ "$SOURCE" = "github" ]; then
+      base_url="https://github.com/${GITHUB_REPO}/releases/download/${VERSION}"
+    else
+      die "不支持的下载源 SOURCE=${SOURCE}（可选: github | cnb）"
+    fi
+
+    info "下载 ${archive} (${VERSION}, source=${SOURCE})..."
+    curl -fsSL "${base_url}/checksums.txt" -o "${tmp_dir}/checksums.txt"
+    expected="$(awk -v f="$archive" '{ name=$2; sub(/^\*/, "", name); if (name == f) { print $1; exit } }' "${tmp_dir}/checksums.txt")"
   else
-    base_url="https://github.com/${GITHUB_REPO}/releases/download/${VERSION}"
+    info "下载 ${archive} (${VERSION}, source=${SOURCE})..."
   fi
 
-  tmp_dir="$(mktemp -d)"
-  trap 'rm -rf "$tmp_dir"' EXIT INT TERM
-
-  info "下载 ${archive} (${VERSION}, source=${SOURCE})..."
-  curl -fsSL "${base_url}/${archive}" -o "${tmp_dir}/${archive}"
-  curl -fsSL "${base_url}/checksums.txt" -o "${tmp_dir}/checksums.txt"
-
-  expected="$(awk -v f="$archive" '$2 == f || $2 == ("*" f) { print $1; exit }' "${tmp_dir}/checksums.txt")"
   [ -n "$expected" ] || die "checksums.txt 中未找到 ${archive} 的校验值"
+  curl -fsSL "${base_url}/${archive}" -o "${tmp_dir}/${archive}"
+
   actual="$(sha256_file "${tmp_dir}/${archive}")"
   [ "$expected" = "$actual" ] || die "SHA256 校验失败（期望: ${expected}，实际: ${actual}）"
   info "SHA256 校验通过"

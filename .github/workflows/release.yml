@@ -12,6 +12,11 @@ on:
         required: false
         default: false
         type: boolean
+      set_latest:
+        description: Mark the synced release as latest on CNB
+        required: false
+        default: true
+        type: boolean
   push:
     tags:
       - "v*"
@@ -114,3 +119,52 @@ jobs:
             --repo "https://github.com/${GITHUB_REPOSITORY}.git" \
             --target-repo "https://cnb.cool/${CNB_REPO}.git" \
             --tags "$RELEASE_TAG"
+
+      - name: Mark CNB release as latest
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.set_latest) || (github.event_name != 'workflow_dispatch' && !contains(env.RELEASE_TAG, '-')) }}
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${CNB_TOKEN:?Missing CNB_TOKEN secret}"
+
+          api_base="https://api.cnb.cool/${CNB_REPO}"
+          release_json=""
+          for attempt in 1 2 3 4 5; do
+            if release_json="$(curl -fsSL \
+              -H "Authorization: Bearer ${CNB_TOKEN}" \
+              -H "Accept: application/vnd.cnb.api+json" \
+              "${api_base}/-/releases/tags/${RELEASE_TAG}")"; then
+              break
+            fi
+            echo "CNB Release ${RELEASE_TAG} 尚未可查询，第 ${attempt} 次重试..."
+            sleep 2
+          done
+          if [ -z "$release_json" ]; then
+            echo "错误: 同步后无法在 CNB 查询到 Release ${RELEASE_TAG}，请确认 CNB_TOKEN 具备 repo-release:r 权限" >&2
+            exit 1
+          fi
+
+          release_id="$(printf '%s' "$release_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); d=d.get("result") or d.get("data") or d; print(d.get("id",""))')"
+          [ -n "$release_id" ] || { echo "错误: 无法获取 CNB Release ID (${RELEASE_TAG})" >&2; exit 1; }
+
+          patch_resp_file="$RUNNER_TEMP/cnb-patch-resp.txt"
+          patch_code="$(curl -sS -o "$patch_resp_file" -w '%{http_code}' -X PATCH \
+            -H "Authorization: Bearer ${CNB_TOKEN}" \
+            -H "Accept: application/vnd.cnb.api+json" \
+            -H "Content-Type: application/json" \
+            -d '{"make_latest":"true"}' \
+            "${api_base}/-/releases/${release_id}")"
+          if [[ "$patch_code" -lt 200 || "$patch_code" -ge 300 ]]; then
+            echo "错误: 无法将 CNB Release ${RELEASE_TAG} 标记为 latest (HTTP ${patch_code})，请确认 CNB_TOKEN 具备 repo-release:rw 权限" >&2
+            cat "$patch_resp_file" >&2
+            exit 1
+          fi
+
+          verify_json="$(curl -fsSL \
+            -H "Authorization: Bearer ${CNB_TOKEN}" \
+            -H "Accept: application/vnd.cnb.api+json" \
+            "${api_base}/-/releases/tags/${RELEASE_TAG}")"
+          printf '%s' "$verify_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); d=d.get("result") or d.get("data") or d; assert d.get("is_latest") is True, "CNB Release 未标记为 latest"'
+          echo "CNB latest release -> ${RELEASE_TAG}"
