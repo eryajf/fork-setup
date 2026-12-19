@@ -46,6 +46,9 @@ checksum:
   name_template: checksums.txt
   algorithm: sha256
 
+release:
+  mode: replace
+
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
 

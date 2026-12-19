@@ -41,6 +41,20 @@ jobs:
           chmod 700 "$askpass"
           export GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0
 
+          sync_tag() {
+            local tag_ref="$1"
+            local local_sha remote_sha
+            local_sha="$(git rev-parse "$tag_ref")"
+            remote_sha="$(git ls-remote "$target" "$tag_ref" | awk '{print $1}')"
+            if [[ -n "$remote_sha" && "$remote_sha" == "$local_sha" ]]; then
+              echo "Tag ${tag_ref} already up to date on CNB (${remote_sha})"
+            elif [[ -n "$remote_sha" ]]; then
+              git push --force "$target" "${tag_ref}:${tag_ref}"
+            else
+              git push "$target" "${tag_ref}:${tag_ref}"
+            fi
+          }
+
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             git fetch origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
             while IFS= read -r ref; do
@@ -48,9 +62,12 @@ jobs:
               [[ "$branch" == HEAD ]] && continue
               git push "$target" "${ref}:refs/heads/${branch}"
             done < <(git for-each-ref --format='%(refname)' refs/remotes/origin/)
-            git push "$target" --tags
+            while IFS= read -r tag_ref; do
+              [[ -n "$tag_ref" ]] || continue
+              sync_tag "$tag_ref"
+            done < <(git for-each-ref --format='%(refname)' refs/tags/)
           elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            git push "$target" "${GITHUB_REF}:${GITHUB_REF}"
+            sync_tag "$GITHUB_REF"
           else
             git push "$target" "HEAD:${GITHUB_REF}"
           fi

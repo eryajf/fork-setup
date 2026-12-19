@@ -7,6 +7,11 @@ on:
         description: Existing release tag to build and sync (e.g. v0.1.0)
         required: true
         type: string
+      sync_only:
+        description: Skip GitHub Release build and only sync existing release to CNB
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - "v*"
@@ -25,6 +30,7 @@ env:
 jobs:
   release:
     name: Build & Publish GitHub Release
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.sync_only }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -51,6 +57,7 @@ jobs:
   sync-release-to-cnb:
     name: Sync release to CNB
     needs: release
+    if: ${{ always() && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -78,7 +85,15 @@ jobs:
           chmod 700 "$askpass"
           export GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0
 
-          git push "$target" "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+          local_sha="$(git rev-parse "refs/tags/${RELEASE_TAG}")"
+          remote_sha="$(git ls-remote "$target" "refs/tags/${RELEASE_TAG}" | awk '{print $1}')"
+          if [[ -n "$remote_sha" && "$remote_sha" == "$local_sha" ]]; then
+            echo "Tag ${RELEASE_TAG} already up to date on CNB (${remote_sha})"
+          elif [[ -n "$remote_sha" ]]; then
+            git push --force "$target" "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+          else
+            git push "$target" "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+          fi
 
       - name: Sync release and assets
         env:
