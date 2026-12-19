@@ -1,0 +1,85 @@
+version: 2
+
+project_name: fork-setup
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: fork-setup
+    main: ./cmd/fork-setup
+    binary: fork-setup
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{.Version}} -X main.commit={{.ShortCommit}} -X main.date={{.Date}}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+
+# 说明：默认不启用 UPX。
+# - macOS (arm64) 经 UPX 压缩后易触发签名校验直接 Killed: 9
+# - Windows 经 UPX 加壳后极易被 Defender / 杀毒软件误报
+# 配合 -trimpath 与 -ldflags="-s -w"，压缩包本身仅约 1.5MB，三端零兼容风险。
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  use: github
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+      - "Merge pull request"
+      - "Merge branch"
+
+# 后续建好对应仓库后，取消注释并配置对应 Token 即可自动同步发版：
+#
+# brews:
+#   - name: fork-setup
+#     repository:
+#       owner: eryajf
+#       name: homebrew-tap
+#       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+#     homepage: https://github.com/eryajf/fork-setup
+#     description: Configure Git fork repositories for safe upstream collaboration
+#     license: Apache-2.0
+#     test: |
+#       system "#{bin}/fork-setup", "--version"
+#
+# scoops:
+#   - name: fork-setup
+#     repository:
+#       owner: eryajf
+#       name: scoop-bucket
+#       token: "{{ .Env.SCOOP_BUCKET_TOKEN }}"
+#     homepage: https://github.com/eryajf/fork-setup
+#     description: Configure Git fork repositories for safe upstream collaboration
+#     license: Apache-2.0
